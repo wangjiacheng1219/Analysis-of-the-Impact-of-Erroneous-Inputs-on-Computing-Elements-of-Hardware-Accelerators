@@ -1,0 +1,12 @@
+# local Python environment and caches
+fi-env/
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+# local backups and OS files
+_backup/
+.DS_Store
+# simulation artefacts
+work/
+transcript
+*.wlf

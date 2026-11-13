@@ -1,0 +1,8 @@
+# Python 3.12.9 (environment used for the analysis, Linux server)
+numpy==2.5.4
+pandas==3.1.1
+torch==2.15.0        # only for the "golden" sampler (torch.rand); the CPU build is sufficient
+matplotlib==3.11.2
+seaborn==0.13.2
+jupyterlab==4.6.5
+ipykernel==7.4.0
