@@ -10,3 +10,8 @@ _backup/
 work/
 transcript
 *.wlf
+# waveforms and simulation outputs
+*.vcd
+vsim.dbg
+fi_results_full.csv
+fault_analysis/fig_outcome_summary.png

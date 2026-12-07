@@ -1,163 +1,116 @@
-# Fault injection on the RedMulE Computing Element – preliminary report
+# Analysis of the Impact of Erroneous Inputs on Computing Elements of Hardware Accelerators
 
-This folder contains the first version of a fault-injection flow for one **Computing
-Element (CE)** of RedMulE, the FP16 matrix-multiplication engine of the PULP cluster.
-In a GEMM each CE performs one fused multiply-add per cycle,
+Fault-injection study of one **Computing Element (CE)** of
+[RedMulE](https://github.com/pulp-platform/redmule), the FP16 matrix-multiplication engine of
+the PULP cluster. In a GEMM each CE performs one fused multiply-add per cycle,
 
     z = round_FP16(x · w + y),
 
-and the goal of this first stage is to measure how single-bit faults on the CE inputs
-x, w and y propagate to the output z, and *why* some of them are masked.
+and this project measures how a **single-bit upset in the FMA input pipeline register**
+(the 48 bits holding x, w and y) propagates to the output z, and why some faults are masked.
 
-## Folder structure
+Course project for *93323 – Lab of Reliable Intelligent Systems M* (University of Bologna,
+A.Y. 2026/2027). The final report is in [`report/RedMulE_FI_Report.pdf`](report/RedMulE_FI_Report.pdf).
+
+## Main results
+
+| Method | Inputs | Injections | Result changed | Status only | Unchanged |
+|---|---|---|---|---|---|
+| 1 – basic | 4 hand-picked scenarios (Normal, Negative, Zero, Cancellation) | 4 × 48 = 192 | 159 (82.8 %) | 16 | 17 |
+| 2 – golden distribution | 1000 triplets, x, w, y ~ U[0, 1) as in the RedMulE golden model, `--seed 42` | 1000 × 48 = 48 000 | 44 263 (92.2 %) | 10 | 3 727 |
+
+- **Zero-operand masking:** with x = 0 every flip of w is masked, and flips of bits 0–11 of x
+  are absorbed by rounding (Status Only).
+- **Rounding masking:** a flip is masked when the change Δ of the exact result stays inside
+  the rounding interval of z_ref (|Δ| < ½ ULP inside a binade). Bit 0 of x and w is masked in
+  about 67 % of the golden-distribution injections; the rate drops quickly for higher bits.
+- **Exponent faults are severe:** flipping bit 14 of y (y ≈ 1) gives errors of about
+  6.5 × 10⁴ (> 16 000 ULPs); one flip of bit 14 of x = 1.0 produces +Inf.
+- **Validation:** the RTL agrees bit by bit with the Python golden FMA on all 1000 references
+  and all 48 000 faulty results (0 mismatches).
+
+## Repository structure
 
 ```
-src/
-  tb_my_ce.sv                  QuestaSim testbench: injects the faults into one redmule_ce
+src/tb_my_ce.sv                    QuestaSim testbench: one redmule_ce, 48 single-bit flips per input
+setup_redmule.sh                   loads QuestaSim 2024.3, Bender, GCC, Python and the fi-env venv
 fault_analysis/
-  samplers.py                  how the input values x, w, y are chosen
-  gemm_fi.py                   generates the test inputs and the bit-true FP16 reference
-  fi_postprocess.py            turns the raw testbench output into an analysis table
-  RedMulE_Fault_Analysis.ipynb notebook with the analysis and the observations
+  samplers.py                      input distributions ("golden" = torch.rand, as in gemm.py)
+  gemm_fi.py                       input generator + bit-true FP16 reference (extension of gemm.py)
+  fi_postprocess.py                metrics (XOR, Hamming, abs/scaled error, ULP distance) + checks
+  RedMulE_Fault_Analysis.ipynb     analysis, figures and tables of the report
 data/
-  fi_results_preliminary_4scenarios.csv   first campaign: 4 hand-picked scenarios
-  fi_results.csv                          second campaign: 1000 random samples
-  samples_meta.csv                        inputs and reference values of the second campaign
-requirements.txt               Python packages used for the analysis
+  fi_results_preliminary_4scenarios.csv   method 1 (192 injections)
+  samples.txt, samples_meta.csv           method 2 inputs and fault-free references (--seed 42)
+  fi_results.csv                          method 2 testbench output (48 000 injections)
+report/RedMulE_FI_Report.pdf       final report
+requirements.txt                   Python packages
 ```
 
 ## Flow
 
 ```
-samplers.py ─┐
-             ├─> gemm_fi.py ──> samples.txt + samples_meta.csv
-                                     │
-                                     v
-                     tb_my_ce.sv (QuestaSim, RTL of the CE)
-                                     │
-                                     v
-                              fi_results.csv  (raw: z_ref, z_fault, status, ...)
-                                     │
-                                     v
-            fi_postprocess.py ──> analysis table ──> RedMulE_Fault_Analysis.ipynb
+samplers.py ─> gemm_fi.py ─> samples.txt + samples_meta.csv
+                                   │
+                                   v
+                tb_my_ce.sv (QuestaSim, RTL of one CE): fault-free run + 48 injections
+                                   │
+                                   v
+                       fi_results.csv (z_ref, z_fault, status flags)
+                                   │
+                                   v
+        fi_postprocess.py ─> RedMulE_Fault_Analysis.ipynb (figures, tables)
 ```
 
-### `samplers.py`
-Defines how X, W and Y are drawn. The only sampler used so far, `golden`, is identical
-to the original RedMulE golden model (`golden-model/FP16/scripts/gemm.py`):
-`torch.rand`, i.e. uniform values in [0, 1), rounded to FP16. New input distributions
-(e.g. real TinyML weights and activations) can be added as further samplers without
-changing the rest of the flow.
+## Reviewing the results
 
-### `gemm_fi.py`
-Generates the inputs and the expected outputs. It keeps the reference model of the
-golden model unchanged (FMA computed exactly in float64, rounded once to FP16, same
-accumulation order) and writes:
-- `samples.txt` – one test per line, `xxxx wwww yyyy zzzz` (hex), read by the testbench;
-- `samples_meta.csv` – the same values in decimal plus data features of each FMA
-  (exponents, exponent difference, effective subtraction, exactness of the result).
+The simulation results are already in `data/`, so the analysis can be reviewed without the RTL:
+open `fault_analysis/RedMulE_Fault_Analysis.ipynb` with `fault_analysis/` as working directory
+and run all cells. Only numpy, pandas, matplotlib and seaborn are needed; `torch` is imported
+only when new inputs are generated.
 
-With the same seed, its matrix outputs are byte-identical to the original `gemm.py`.
+## Reproducing the experiments
 
-### `tb_my_ce.sv`
-Instantiates one `redmule_ce` in GEMM mode (FP16, FMADD, round-to-nearest-even). For
-every sample it runs the fault-free operation and then flips each of the 48 input bits
-(x, w, y × 16 bits) one at a time, recording the output `z_fault` and the FPU status flags.
+The full procedure is in the Appendix of the report. In short:
 
-### `fi_postprocess.py`
-All derived metrics are computed here, in Python, rather than in the testbench, so that
-they use the same FP16 arithmetic as the reference model and can be changed without
-re-running the simulation. It adds: output XOR and Hamming distance, sign/exponent/
-fraction changes, absolute and relative error, ulp distance, the sample context, and two
-consistency checks (see below). It can be used from the notebook:
-`postprocess("../data/fi_results.csv", "../data/samples_meta.csv")`.
+1. **RedMulE sources.** Clone the official repository at the commit used in this work (the RTL is
+   unchanged with respect to it) and generate the Bender compile script:
+   ```bash
+   git clone https://github.com/pulp-platform/redmule.git ~/reliable_lab/redmule
+   cd ~/reliable_lab/redmule
+   git checkout 5a07d64df152c7f432fbd24e2971c2aa5f12b685
+   make hw-script target=vsim Bender=bender      # writes target/sim/vsim/compile.vsim.tcl
+   ```
+2. **Place the files of this repository** in the RedMulE tree:
 
-## Experiments
+   | This repository | RedMulE tree |
+   |---|---|
+   | `setup_redmule.sh` | `redmule/setup_redmule.sh` |
+   | `src/tb_my_ce.sv` | `redmule/target/sim/src/tb_my_ce.sv` |
+   | `fault_analysis/` | `redmule/target/sim/vsim/fault_analysis/` |
 
-| Campaign | File | Inputs | Injections |
-|---|---|---|---|
-| Preliminary | `fi_results_preliminary_4scenarios.csv` | 4 scenarios (Normal 2·3+1, Negative, Zero, Cancellation) | 4 × 48 = 192 |
-| Golden inputs | `fi_results.csv` | 1000 independent (x, w, y), U[0,1) as in the golden model | 1000 × 48 = 48 000 |
-
-**Validation.** For faults on the operands, the faulty output can be predicted exactly by
-re-running the golden FMA with the flipped input. All 48 000 RTL results agree with this
-prediction (0 mismatches), and the reference outputs recorded by the testbench match
-`samples_meta.csv` for every sample. Testbench, RTL and reference model are therefore
-consistent.
-
-## Preliminary observations
-
-1. **Zero-operand masking.** If x = 0, a flip in w does not change z (x·w stays 0), unless
-   the flip turns w into ∞ or NaN. In real CNNs about half of the activations are zero after
-   ReLU, so this effect is frequent in practice.
-2. **Rounding masking.** A flip is masked when the change Δ it causes in the exact result is
-   below half an ulp of z. For mantissa bit k of y this gives `k < e_z − e_y − 1`
-   (e = binary exponent); for x and w, Δ is additionally scaled by the other factor.
-   The rule predicts exactly the masked bits of the preliminary scenarios (e.g. bits 0–1 of
-   y for 2·3+1 = 7, bits 0–11 of x when x = 0 and z = 1).
-3. **Few faults are masked with the golden inputs.** Only 3 856 of the 48 000 injections
-   (≈ 8 %) leave z unchanged; about 90 % of them are in mantissa bits 0–3. With U[0,1) inputs
-   the product and the result have similar magnitude, so almost every input bit matters.
-   The few masked higher bits occur when x·w is much smaller than y.
-4. **Exponent MSB flips are catastrophic.** For any |v| < 2 the exponent MSB (bit 14) is 0;
-   flipping it multiplies the operand by 2^16 (e.g. z = 0.707 becomes 19 648).
-5. **Status flags.** The FMA status flags (NV, DZ, OF, UF, NX) are propagated up to the
-   RedMulE scheduler but never read, so a fault that changes only the flags is masked at
-   system level. They are recorded only as a diagnostic (e.g. NX shows that the fault
-   reached the rounding stage).
-
-## Limitations of this first stage
-
-- Inputs follow the golden model (all positive, no zeros), so effective subtraction,
-  cancellation and zero masking are almost never exercised in the second campaign.
-- Only the CE **inputs** are injected; internal FMA registers are not yet included.
-- Single-bit transient flips, RTL level, one isolated CE (no propagation along the array).
-
-## Next steps
-
-1. Realistic TinyML inputs (e.g. MLPerf Tiny ResNet-8 weights and activations, real partial
-   sums) through a new sampler.
-2. Output classification by severity (masked / 1 ulp / moderate / large / Inf-NaN) instead of a
-   single "changed / unchanged".
-3. Injection into the internal FMA pipeline registers (aligned 37-bit sum, exponents, sticky,
-   special-case flags) and comparison with the input faults.
-4. Longer term: data-dependent ranking of critical bits and low-cost selective protection.
-
-**Open questions:** RTL or gate-level injection? Bit-flip only, or also stuck-at / multi-bit?
-Is error in ulps sufficient, or is network-level accuracy needed?
-
-## Using the files
-
-The simulation results are already included in `data/`, so the analysis can be reviewed
-without running the RTL.
-
-- **Analysis:** open `fault_analysis/RedMulE_Fault_Analysis.ipynb` (environment below).
-- **Inputs:** `python3 fault_analysis/gemm_fi.py --seed 1 --ops_only 1000` regenerates the
-  samples of the second campaign.
-- **Testbench:** `src/tb_my_ce.sv` is my testbench for a single `redmule_ce`. It needs the
-  RedMulE RTL and its simulation setup; for compiling and running it, please refer to the
-  [RedMulE repository](https://github.com/pulp-platform/redmule) and its documentation.
+3. **Run** (from `target/sim/vsim`, in bash):
+   ```bash
+   source ../../../setup_redmule.sh                                   # tools + fi-env
+   vsim -c -do "source compile.vsim.tcl; quit"                        # RTL + dependencies
+   vlog -incr -sv +acc -work work ../src/tb_my_ce.sv                  # testbench
+   python3 fault_analysis/gemm_fi.py --sampler golden --ops_only 1000 --seed 42
+   vsim -c tb_my_ce -voptargs=+acc -do "run -all; quit -f"            # writes fi_results.csv
+   ```
+   The notebook reads `../data/` relative to `fault_analysis/` (in this repository: `data/`). In
+   the RedMulE tree, copy `samples_meta.csv`, `fi_results.csv` and
+   `fi_results_preliminary_4scenarios.csv` to `target/sim/vsim/data/`, then run the notebook.
+   QuestaSim 2024.3 with a valid licence is required.
 
 ## Environment
 
-The analysis was run with **Python 3.12.9** in a virtual environment on the university
-Linux server. Main packages:
-
-| Package | Version | Used for |
-|---|---|---|
-| numpy | 2.5.4 | FP16 arithmetic and bit manipulation |
-| pandas | 3.1.1 | result tables |
-| torch | 2.15.0 | `golden` sampler (`torch.rand`, as in the RedMulE golden model) |
-| matplotlib | 3.11.2 | plots |
-| seaborn | 0.13.2 | plots |
-| jupyterlab / ipykernel | 4.6.5 / 7.4.0 | notebook |
-
-To recreate it:
+Python 3.12.9 in a virtual environment (`fi-env`) on the university Linux server:
 
 ```bash
-python3.12 -m venv fi-env
-source fi-env/bin/activate
+python3.12 -m venv ~/reliable_lab/fi-env
+source ~/reliable_lab/fi-env/bin/activate
 pip install -r requirements.txt
 ```
 
-`torch` is only needed to regenerate the inputs; the CPU build is sufficient.
+`setup_redmule.sh` activates the venv at `~/reliable_lab/fi-env` (change `FI_ENV` at its top for
+another location). The `module load` names in the script are those of the course server.
