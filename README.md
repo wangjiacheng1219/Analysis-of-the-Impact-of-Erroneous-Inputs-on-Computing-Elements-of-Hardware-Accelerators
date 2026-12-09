@@ -12,6 +12,13 @@ and this project measures how a **single-bit upset in the FMA input pipeline reg
 Course project for *93323 – Lab of Reliable Intelligent Systems M* (University of Bologna,
 A.Y. 2026/2027). The final report is in [`report/RedMulE_FI_Report.pdf`](report/RedMulE_FI_Report.pdf).
 
+## Acknowledgements
+
+I would like to thank **Prof. Cecilia Metra** and **Prof. Martin Eugenio Omaña**, instructors of
+*Lab of Reliable Intelligent Systems M*, for the opportunity to work on this project and for their
+guidance throughout it. Their course on fault models and on the reliability of hardware for AI gave
+me the foundations to study how a single fault inside an accelerator affects its computation.
+
 ## Main results
 
 | Method | Inputs | Injections | Result changed | Status only | Unchanged |
